@@ -2,6 +2,7 @@ package assertions
 
 import (
 	"cmp"
+	"errors"
 	"reflect"
 	"runtime/debug"
 	"testing"
@@ -14,12 +15,12 @@ func Must[T any](v T, e error) T {
 	return v
 }
 
-type continueOn struct{
+type continueOn struct {
 	testing.TB
 }
 
 func (c continueOn) Fatalf(format string, args ...any) {
-	t.Errorf(format, args...)
+	c.Errorf(format, args...)
 }
 
 func ContinueOnError(tb testing.TB) testing.TB {
@@ -31,7 +32,7 @@ func NoError(tb testing.TB, input error) {
 	const failureFormat = "Unexpected error occurred\n > Error: %v\n"
 
 	if input != nil {
-		tb.Fatalf(tb, failureFormat, input)
+		tb.Fatalf(failureFormat, input)
 		return
 	}
 }
@@ -41,7 +42,7 @@ func Error(tb testing.TB, input error) {
 	const failureFormat = "expected error did not occur\n"
 
 	if input == nil {
-		tb.Fatalf(tb, failureFormat)
+		tb.Fatalf(failureFormat)
 		return
 	}
 }
@@ -53,8 +54,8 @@ func ErrorsMatch(tb testing.TB, expected, input error) {
 	const failureFormat = "Errors do not match\n > expected: %v\n < input:    %v\n"
 	// If the errors are equal by direct comparison they must match, either both nil or equivalent errors
 	if expected != input {
-		if (expected == nil || actual == nil) || !errors.Is(actual, expected) {
-			tb.Fatalf(tb, failureFormat, expected, input)
+		if (expected == nil || input == nil) || (!errors.Is(input, expected) && expected.Error() != input.Error()) {
+			tb.Fatalf(failureFormat, expected, input)
 		}
 	}
 }
@@ -63,7 +64,7 @@ func ErrorsMatch(tb testing.TB, expected, input error) {
 func Equal[T any](tb testing.TB, expected, input T) {
 	const failureFormat = "Values are not equal\n > expected: %v\n < input:    %v\n"
 	if !reflect.DeepEqual(expected, input) {
-		tb.Fatalf(tb, failureFormat, expected, input)
+		tb.Fatalf(failureFormat, expected, input)
 	}
 }
 
@@ -137,7 +138,7 @@ func nonMatchingSlices[E any, T ~[]E](a T, b T) (T, T) {
 // Failing results will only print the non-matching elements
 func SlicesMatch[E any, T ~[]E](tb testing.TB, expected, input T) {
 	if len(expected) != len(input) {
-		tb.Fatalf(tb, "Elements do not match, slices have different lengths\n > expected length: %v\n, < input length:    %v\n", len(expected), len(input))
+		tb.Fatalf("Elements do not match, slices have different lengths\n > expected length: %v\n, < input length:    %v\n", len(expected), len(input))
 		return
 	}
 
@@ -147,7 +148,7 @@ func SlicesMatch[E any, T ~[]E](tb testing.TB, expected, input T) {
 	// we'll take the n^2 approach for simplicity
 	expectedNoMatch, inputNoMatch := nonMatchingSlices(expected, input)
 	if len(expectedNoMatch) > 0 || len(inputNoMatch) > 0 {
-		tb.Fatalf(tb, failureFormat, expectedNoMatch, inputNoMatch)
+		tb.Fatalf(failureFormat, expectedNoMatch, inputNoMatch)
 		return
 	}
 }
@@ -160,7 +161,7 @@ func MapsMatch[K comparable, E any, T ~map[K]E](tb testing.TB, expected, input T
 
 	expectedNoMatch, inputNoMatch := nonMatchingMaps(expected, input)
 	if len(expectedNoMatch) > 0 || len(inputNoMatch) > 0 {
-		tb.Fatalf(tb, failureFormat, expectedNoMatch, inputNoMatch)
+		tb.Fatalf(failureFormat, expectedNoMatch, inputNoMatch)
 		return
 	}
 }
@@ -171,7 +172,7 @@ func Within[T cmp.Ordered](tb testing.TB, minT, maxT, input T) {
 	const failureFormat = "value is not in the expected range\n > expected: [%v, %v]\n < input: %v\n"
 
 	if input < minT || input > maxT {
-		tb.Fatalf(tb, failureFormat, minT, maxT, input)
+		tb.Fatalf(failureFormat, minT, maxT, input)
 		return
 	}
 }
@@ -193,22 +194,22 @@ func panicHandler(fn func()) (panicked bool, msg any, stack string) {
 
 // Panics asserts that the provided function panics during execution
 func Panics(tb testing.TB, fn func()) {
-	const failureFormat = "function %#v did not panic\n > revcovered value: %#v\n"
+	const failureFormat = "function did not panic\n > revcovered value: %#v\n"
 
 	panicked, recovered, _ := panicHandler(fn)
 	if !panicked {
-		tb.Fatalf(tb, failureFormat, fn, recovered)
+		tb.Fatalf(failureFormat, recovered)
 		return
 	}
 }
 
 // NotPanics asserts that the provided function does not panic durion execution
 func NotPanics(tb testing.TB, fn func()) {
-	const failureFormat = "function %#v panic\n > revcovered value: %#v\n > stack: %v\n"
+	const failureFormat = "function paniced\n > revcovered value: %#v\n > stack: %v\n"
 
 	panicked, recovered, stack := panicHandler(fn)
 	if panicked {
-		tb.Fatalf(tb, failureFormat, fn, recovered, stack)
+		tb.Fatalf(failureFormat, recovered, stack)
 		return
 	}
 }
