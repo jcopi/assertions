@@ -2,14 +2,29 @@ package assertions
 
 import (
 	"cmp"
+	"errors"
 	"reflect"
 	"runtime/debug"
 	"testing"
 )
 
-func errorfNow(tb testing.TB, format string, args ...any) {
-	tb.Logf(format, args...)
-	tb.FailNow()
+func Must[T any](v T, e error) T {
+	if e != nil {
+		panic(e)
+	}
+	return v
+}
+
+type continueOn struct {
+	testing.TB
+}
+
+func (c continueOn) Fatalf(format string, args ...any) {
+	c.Errorf(format, args...)
+}
+
+func ContinueOnError(tb testing.TB) testing.TB {
+	return continueOn{tb}
 }
 
 // NoError asserts that the input error is nil
@@ -17,7 +32,7 @@ func NoError(tb testing.TB, input error) {
 	const failureFormat = "Unexpected error occurred\n > Error: %v\n"
 
 	if input != nil {
-		errorfNow(tb, failureFormat, input)
+		tb.Fatalf(failureFormat, input)
 		return
 	}
 }
@@ -27,27 +42,20 @@ func Error(tb testing.TB, input error) {
 	const failureFormat = "expected error did not occur\n"
 
 	if input == nil {
-		errorfNow(tb, failureFormat)
+		tb.Fatalf(failureFormat)
 		return
 	}
 }
 
 // ErrorsMatch asserts that the input and expected error either are both nil
-// or both have the same string returned by Error. This is to facilitate table
+// or expected is in the error tree of the actual error (using errors.Is). This is to facilitate table
 // driven test with a single expected error field.
 func ErrorsMatch(tb testing.TB, expected, input error) {
 	const failureFormat = "Errors do not match\n > expected: %v\n < input:    %v\n"
 	// If the errors are equal by direct comparison they must match, either both nil or equivalent errors
 	if expected != input {
-		// Don't call .Error() on a nil error
-		if expected == nil || input == nil {
-			errorfNow(tb, failureFormat, expected, input)
-			return
-		}
-
-		if expected.Error() != input.Error() {
-			errorfNow(tb, failureFormat, expected, input)
-			return
+		if (expected == nil || input == nil) || (!errors.Is(input, expected) && expected.Error() != input.Error()) {
+			tb.Fatalf(failureFormat, expected, input)
 		}
 	}
 }
@@ -56,7 +64,7 @@ func ErrorsMatch(tb testing.TB, expected, input error) {
 func Equal[T any](tb testing.TB, expected, input T) {
 	const failureFormat = "Values are not equal\n > expected: %v\n < input:    %v\n"
 	if !reflect.DeepEqual(expected, input) {
-		errorfNow(tb, failureFormat, expected, input)
+		tb.Fatalf(failureFormat, expected, input)
 	}
 }
 
@@ -130,7 +138,7 @@ func nonMatchingSlices[E any, T ~[]E](a T, b T) (T, T) {
 // Failing results will only print the non-matching elements
 func SlicesMatch[E any, T ~[]E](tb testing.TB, expected, input T) {
 	if len(expected) != len(input) {
-		errorfNow(tb, "Elements do not match, slices have different lengths\n > expected length: %v\n, < input length:    %v\n", len(expected), len(input))
+		tb.Fatalf("Elements do not match, slices have different lengths\n > expected length: %v\n, < input length:    %v\n", len(expected), len(input))
 		return
 	}
 
@@ -140,7 +148,7 @@ func SlicesMatch[E any, T ~[]E](tb testing.TB, expected, input T) {
 	// we'll take the n^2 approach for simplicity
 	expectedNoMatch, inputNoMatch := nonMatchingSlices(expected, input)
 	if len(expectedNoMatch) > 0 || len(inputNoMatch) > 0 {
-		errorfNow(tb, failureFormat, expectedNoMatch, inputNoMatch)
+		tb.Fatalf(failureFormat, expectedNoMatch, inputNoMatch)
 		return
 	}
 }
@@ -153,7 +161,7 @@ func MapsMatch[K comparable, E any, T ~map[K]E](tb testing.TB, expected, input T
 
 	expectedNoMatch, inputNoMatch := nonMatchingMaps(expected, input)
 	if len(expectedNoMatch) > 0 || len(inputNoMatch) > 0 {
-		errorfNow(tb, failureFormat, expectedNoMatch, inputNoMatch)
+		tb.Fatalf(failureFormat, expectedNoMatch, inputNoMatch)
 		return
 	}
 }
@@ -164,7 +172,7 @@ func Within[T cmp.Ordered](tb testing.TB, minT, maxT, input T) {
 	const failureFormat = "value is not in the expected range\n > expected: [%v, %v]\n < input: %v\n"
 
 	if input < minT || input > maxT {
-		errorfNow(tb, failureFormat, minT, maxT, input)
+		tb.Fatalf(failureFormat, minT, maxT, input)
 		return
 	}
 }
@@ -186,22 +194,22 @@ func panicHandler(fn func()) (panicked bool, msg any, stack string) {
 
 // Panics asserts that the provided function panics during execution
 func Panics(tb testing.TB, fn func()) {
-	const failureFormat = "function %#v did not panic\n > revcovered value: %#v\n"
+	const failureFormat = "function did not panic\n > revcovered value: %#v\n"
 
 	panicked, recovered, _ := panicHandler(fn)
 	if !panicked {
-		errorfNow(tb, failureFormat, fn, recovered)
+		tb.Fatalf(failureFormat, recovered)
 		return
 	}
 }
 
 // NotPanics asserts that the provided function does not panic durion execution
 func NotPanics(tb testing.TB, fn func()) {
-	const failureFormat = "function %#v panic\n > revcovered value: %#v\n > stack: %v\n"
+	const failureFormat = "function paniced\n > revcovered value: %#v\n > stack: %v\n"
 
 	panicked, recovered, stack := panicHandler(fn)
 	if panicked {
-		errorfNow(tb, failureFormat, fn, recovered, stack)
+		tb.Fatalf(failureFormat, recovered, stack)
 		return
 	}
 }
